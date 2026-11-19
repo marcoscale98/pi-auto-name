@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Herdr App support: inside a herdr-core terminal (`HC_TERMINAL_ID`, no legacy herdr env) the tab is renamed through `herdr-app`. Panes have no labels in the app, so `surfaces.renameHerdrPane` has no effect there. Legacy herdr behavior is unchanged.
+
 ### Changed
 
 - **Breaking:** naming now generates one title, limited by `titleMaxLength` (default 30), and applies that title to the Pi session and every enabled terminal surface. The old `windowNameMaxLength` and `sessionNameMaxLength` settings are ignored.

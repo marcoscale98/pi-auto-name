@@ -9,6 +9,7 @@ const ORIG_ENV = vi.hoisted(() => ({
   tmux: process.env.TMUX,
   tmuxPane: process.env.TMUX_PANE,
   zellij: process.env.ZELLIJ_PANE_ID,
+  hcTerminal: process.env.HC_TERMINAL_ID,
 }));
 
 vi.hoisted(() => {
@@ -17,6 +18,7 @@ vi.hoisted(() => {
   process.env.TMUX = "tmux";
   process.env.TMUX_PANE = "%3";
   process.env.ZELLIJ_PANE_ID = "2";
+  delete process.env.HC_TERMINAL_ID; // legacy herdr is the default in these tests
 });
 
 import { applySessionName, windowNameForSync, syncSurfaces } from "../src/surfaces.js";
@@ -28,6 +30,8 @@ afterAll(() => {
   process.env.TMUX = ORIG_ENV.tmux;
   process.env.TMUX_PANE = ORIG_ENV.tmuxPane;
   process.env.ZELLIJ_PANE_ID = ORIG_ENV.zellij;
+  if (ORIG_ENV.hcTerminal === undefined) delete process.env.HC_TERMINAL_ID;
+  else process.env.HC_TERMINAL_ID = ORIG_ENV.hcTerminal;
 });
 
 function mkConfig(
@@ -327,5 +331,79 @@ describe("surfaces absent (no env)", () => {
     expect(calls).toContainEqual(["herdr", ["pane", "rename", "w44:p9", "My Window"]]);
     expect(calls).toContainEqual(["herdr", ["tab", "rename", "w44:t9", "My Window"]]);
     vi.unstubAllEnvs();
+  });
+});
+
+describe("syncSurfaces (Herdr App terminal)", () => {
+  const LS = JSON.stringify({
+    spaces: [
+      { tabs: [{ id: "tab-a", name: "1", terminals: [{ terminal: "t1" }] }] },
+      { tabs: [{ id: "tab-b", name: "Custom", terminals: [{ terminal: "t2" }] }] },
+    ],
+  });
+
+  function withAppEnv(terminal: string) {
+    const prev = process.env.HERDR_PANE_ID;
+    delete process.env.HERDR_PANE_ID;
+    process.env.HC_TERMINAL_ID = terminal;
+    return () => {
+      process.env.HERDR_PANE_ID = prev;
+      delete process.env.HC_TERMINAL_ID;
+    };
+  }
+
+  const appConfig = () =>
+    mkConfig({
+      surfaces: {
+        renamePiSession: true,
+        renameHerdrPane: true,
+        renameHerdrTab: true,
+        renameTmuxWindow: false,
+        renameZellijPane: false,
+        renameZellijTab: false,
+      },
+    });
+
+  it("renames the tab through herdr-app and never calls the legacy herdr CLI", async () => {
+    const restore = withAppEnv("t1");
+    try {
+      const exec = vi.fn((command: string, _args: string[]) => (command === "herdr-app" ? LS : ""));
+      const { pi } = mkPi(exec);
+      await syncSurfaces(pi, appConfig(), "My Window");
+      const calls = exec.mock.calls.map((c) => [c[0], c[1]]);
+      expect(calls).toContainEqual([
+        "herdr-app",
+        ["do", "tab.rename", JSON.stringify({ id: "tab-a", name: "My Window" })],
+      ]);
+      expect(calls.filter((c) => c[0] === "herdr")).toEqual([]);
+    } finally {
+      restore();
+    }
+  });
+
+  it("keeps a custom tab name unless replaceExistingName is always", async () => {
+    const restore = withAppEnv("t2");
+    try {
+      const exec = vi.fn((command: string, _args: string[]) => (command === "herdr-app" ? LS : ""));
+      const { pi } = mkPi(exec);
+      await syncSurfaces(pi, { ...appConfig(), replaceExistingName: "never" } as Config, "X");
+      expect(exec.mock.calls.some((c) => (c[1] as string[])[0] === "do")).toBe(false);
+      await syncSurfaces(pi, { ...appConfig(), replaceExistingName: "always" } as Config, "X");
+      expect(exec.mock.calls.some((c) => (c[1] as string[])[0] === "do")).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  it("skips quietly when the terminal is not in the window", async () => {
+    const restore = withAppEnv("t99");
+    try {
+      const exec = vi.fn((command: string, _args: string[]) => (command === "herdr-app" ? LS : ""));
+      const { pi } = mkPi(exec);
+      await syncSurfaces(pi, appConfig(), "X");
+      expect(exec.mock.calls.some((c) => (c[1] as string[])[0] === "do")).toBe(false);
+    } finally {
+      restore();
+    }
   });
 });

@@ -59,7 +59,7 @@ After the first user input (or the first `agent_settled` event — see config
 below), it renames the Pi session and renames the containing:
 
 - tmux window
-- herdr pane and herdr tab
+- herdr pane and herdr tab (legacy herdr), or the tab of a Herdr App terminal (via `herdr-app`)
 - zellij pane and zellij tab
 
 Additionally, you can also configure it to continually rename as the conversation evolves, by configuring `reRenameEveryNTurns`.

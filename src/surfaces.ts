@@ -62,11 +62,15 @@ export async function syncSurfaces(
 
   const always = cfg.replaceExistingName === "always";
   debug("syncSurfaces", { title, always });
-  if (cfg.surfaces.renameHerdrPane) {
+  // Herdr App terminals (run by herdr-core, identified by HC_TERMINAL_ID) have no
+  // pane labels and are not known to the legacy `herdr` CLI: only the tab is renamed.
+  const inHerdrApp = isHerdrApp();
+  if (cfg.surfaces.renameHerdrPane && !inHerdrApp) {
     await renameHerdrPane(pi, title, always);
   }
   if (cfg.surfaces.renameHerdrTab) {
-    await renameHerdrTab(pi, title, always);
+    if (inHerdrApp) await renameHerdrAppTab(pi, title, always);
+    else await renameHerdrTab(pi, title, always);
   }
   if (cfg.surfaces.renameTmuxWindow) {
     await renameTmuxWindow(pi, title);
@@ -201,6 +205,55 @@ async function renameHerdrTab(pi: ExtensionAPI, name: string, always: boolean): 
     await pi.exec("herdr", ["tab", "rename", tabId, name], { timeout: 5000 });
   } catch (error) {
     debug("renameHerdrTab: failed", String(error)); // non-fatal
+  }
+}
+
+// ---- herdr app -------------------------------------------------------------
+
+/**
+ * True inside a Herdr App terminal and outside a legacy herdr pane. The legacy
+ * env (`HERDR_PANE_ID`) wins; otherwise `HC_TERMINAL_ID` marks a herdr-core
+ * terminal, where the legacy `herdr pane current` fallback would hit an
+ * unrelated pane of the legacy server.
+ */
+function isHerdrApp(): boolean {
+  return !process.env.HERDR_PANE_ID?.trim() && !!process.env.HC_TERMINAL_ID?.trim();
+}
+
+interface HerdrAppLs {
+  spaces?: Array<{
+    tabs?: Array<{ id?: string; name?: string | null; terminals?: Array<{ terminal?: string }> }>;
+  }>;
+}
+
+/** Herdr App names tabs by position ("1", "2", ...) until they are renamed. */
+function isDefaultAppTabName(name: string | null | undefined): boolean {
+  return !name || /^\d+$/.test(name.trim());
+}
+
+async function renameHerdrAppTab(pi: ExtensionAPI, name: string, always: boolean): Promise<void> {
+  const terminalId = process.env.HC_TERMINAL_ID?.trim();
+  if (!terminalId) return;
+  try {
+    const r = await pi.exec("herdr-app", ["ls"], { timeout: 5000 });
+    const ls = JSON.parse(r.stdout) as HerdrAppLs;
+    const tab = ls.spaces
+      ?.flatMap((space) => space.tabs ?? [])
+      .find((t) => t.terminals?.some((term) => term.terminal === terminalId));
+    if (!tab?.id) {
+      debug("renameHerdrAppTab: skipped (terminal not found)", { terminalId });
+      return;
+    }
+    if (!always && !isDefaultAppTabName(tab.name)) {
+      debug("renameHerdrAppTab: skipped (non-default name)", { name: tab.name });
+      return;
+    }
+    // JSON object form: a title starting with "-" cannot be read as an option.
+    await pi.exec("herdr-app", ["do", "tab.rename", JSON.stringify({ id: tab.id, name })], {
+      timeout: 5000,
+    });
+  } catch (error) {
+    debug("renameHerdrAppTab: failed", String(error)); // non-fatal
   }
 }
 
